@@ -1,0 +1,33 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+src/*.egg-info/
+build/
+dist/
+.eggs/
+
+# Testing & tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Proprietary vendor SDK DLLs (do not redistribute proprietary binaries)
+plugins/dlls/*.dll
+
+# Generated sample telemetry exports (can be regenerated anytime from the UI)
+sample_data/
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
