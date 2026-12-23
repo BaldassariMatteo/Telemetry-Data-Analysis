@@ -48,6 +48,7 @@ Every file format is parsed into a unified `TelemetrySession` representation wit
 - **GPS & Inertial Dead-Reckoning**: Projects GPS (`Lat`/`Lon`) into local flat-Earth ENU meters, or automatically reconstructs the closed circuit trajectory via **Inertial Dead-Reckoning** (`Speed + Yaw Rate / Lateral G` with loop-closure drift correction) when GPS is unavailable.
 - **Heatmap Coloring**: Color the track by **Speed**, **Throttle / Brake**, or **Lateral G**.
 - **Bidirectional Map ↔ Chart Cursor & Section Selection**:
+  - **Double-Click on Any Chart**: Progressively zooms (~3.3x per double-click) all linked telemetry plots around the clicked point while highlighting the visible track arc on the Circuit Map (Right Double-Click resets back to full-lap view).
   - **Single Click on Track**: Snaps the shared crosshair across all strip charts, G-G diagram, and channel readouts to that exact track location.
   - **Click & Drag along a Corner/Section**: Highlights the selected track arc on the map, shades and auto-zooms the corresponding `[start .. end]` region across all telemetry plots, and computes live section metrics (`Length`, `Vmin`, `Vmax`, and per-lap section `ΔT`).
 - **G-G Diagram (Friction Circle)**: Plots `Lateral G` vs `Longitudinal G` against `0.5g–2.0g` concentric grip rings with live cursor vector tracking.

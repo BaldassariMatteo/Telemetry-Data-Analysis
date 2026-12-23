@@ -202,6 +202,20 @@ def test_main_window_ui_workflow(qtbot, tmp_path: Path) -> None:
     # Simulate cursor movement across charts -> updates docks, map, and G-G diagram
     win._on_cursor_moved(1250.0, {4: 330.0, 2: 120.0})
 
+    # 4. Verify double-click zoom-in on charts (progressive zoom + map sync)
+    full_span = win.plot_workspace._max_data_x()
+    z_range1 = win.plot_workspace.zoom_at_x(2400.0, factor=0.30)
+    assert z_range1 is not None
+    span1 = z_range1[1] - z_range1[0]
+    assert 0.25 * full_span <= span1 <= 0.35 * full_span
+    assert z_range1[0] < 2400.0 < z_range1[1]
+    assert win.track_map._active_section_indices is not None
+
+    # Second double-click zooms even tighter around 2400 m
+    z_range2 = win.plot_workspace.zoom_at_x(2400.0, factor=0.30)
+    assert z_range2 is not None
+    assert (z_range2[1] - z_range2[0]) < 0.40 * span1
+
 
 def test_automatic_and_custom_sectors_and_theoretical_best(demo_session, qtbot) -> None:
     # 1. Automatic Corners & Straights detection

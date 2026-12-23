@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from telemetry_studio.core.lap_analyzer import compute_delta_t_series
@@ -28,6 +28,10 @@ class TelemetryPlotWorkspace(QWidget):
 
     # Emits (x_cursor, {lap_number: absolute_session_timestamp_s})
     cursor_moved = Signal(float, object)
+    # Emits (x_start, x_end) when user double-clicks a chart to zoom into a portion
+    zoom_range_changed = Signal(float, float)
+    # Emits when user right-double-clicks a chart to reset full-lap zoom
+    zoom_reset_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -44,6 +48,7 @@ class TelemetryPlotWorkspace(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.graphics_widget = pg.GraphicsLayoutWidget()
+        self.graphics_widget.viewport().installEventFilter(self)
         layout.addWidget(self.graphics_widget)
 
         self._proxy = pg.SignalProxy(
@@ -189,6 +194,72 @@ class TelemetryPlotWorkspace(QWidget):
         self.set_highlighted_section(None, auto_zoom=False)
         for r in self._rows:
             r.plot_item.enableAutoRange()
+
+    def _max_data_x(self) -> float:
+        max_x = 0.0
+        for r in self._rows:
+            for x_arr, _y, _c in r.lap_series.values():
+                if x_arr.size > 0:
+                    max_x = max(max_x, float(x_arr[-1]))
+        return max(max_x, 1.0)
+
+    def zoom_at_x(self, x_center: float, factor: float = 0.30) -> tuple[float, float] | None:
+        """Zoom all linked strip charts in around `x_center` by `factor` (e.g. 0.30 = ~3.3x zoom)."""
+        if not self._rows:
+            return None
+
+        data_max = self._max_data_x()
+        x_center = float(np.clip(x_center, 0.0, data_max))
+
+        vb = self._rows[0].plot_item.vb
+        vb.updateAutoRange()
+        cur_min, cur_max = vb.viewRange()[0]
+        if cur_max <= 1.01 and data_max > 10.0:
+            cur_min, cur_max = 0.0, data_max
+        cur_min = max(0.0, float(cur_min))
+        cur_max = min(data_max, float(cur_max)) if cur_max > cur_min else data_max
+        cur_span = max(1e-3, cur_max - cur_min)
+
+        min_span = 30.0 if self._x_mode == "distance" else 0.8
+        new_span = max(min_span, min(data_max, cur_span * factor))
+
+        half = 0.5 * new_span
+        new_x0 = x_center - half
+        new_x1 = x_center + half
+        if new_x0 < 0.0:
+            new_x1 = min(data_max, new_x1 - new_x0)
+            new_x0 = 0.0
+        if new_x1 > data_max:
+            shift = new_x1 - data_max
+            new_x0 = max(0.0, new_x0 - shift)
+            new_x1 = data_max
+
+        self._rows[0].plot_item.setXRange(new_x0, new_x1, padding=0.0)
+        self.set_cursor_x(x_center, emit_signal=True)
+        self.zoom_range_changed.emit(new_x0, new_x1)
+        return (new_x0, new_x1)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.graphics_widget.viewport() and self._rows and self._session is not None:
+            if event.type() == QEvent.Type.MouseButtonDblClick:
+                btn = event.button()  # type: ignore[attr-defined]
+                pos = event.position()  # type: ignore[attr-defined]
+                scene_pos = self.graphics_widget.mapToScene(int(pos.x()), int(pos.y()))
+                target_plot: pg.PlotItem | None = None
+                for r in self._rows:
+                    if r.plot_item.sceneBoundingRect().contains(scene_pos):
+                        target_plot = r.plot_item
+                        break
+                if target_plot is not None:
+                    if btn == Qt.MouseButton.LeftButton:
+                        view_pt = target_plot.vb.mapSceneToView(scene_pos)
+                        self.zoom_at_x(float(view_pt.x()), factor=0.30)
+                        return True
+                    if btn == Qt.MouseButton.RightButton:
+                        self.reset_zoom()
+                        self.zoom_reset_requested.emit()
+                        return True
+        return super().eventFilter(watched, event)
 
     def set_highlighted_section(
         self,

@@ -95,6 +95,8 @@ class MainWindow(QMainWindow):
         # Wire signals
         self.lap_channel_dock.selection_changed.connect(self._sync_all_views)
         self.plot_workspace.cursor_moved.connect(self._on_cursor_moved)
+        self.plot_workspace.zoom_range_changed.connect(self._on_plot_zoom_range_changed)
+        self.plot_workspace.zoom_reset_requested.connect(lambda: self.track_map.clear_section(emit_signal=False))
         self.track_map.point_selected.connect(self._on_map_point_selected)
         self.track_map.section_selected.connect(self._on_map_section_selected)
         self.track_map.section_cleared.connect(self._on_map_section_cleared)
@@ -443,6 +445,25 @@ class MainWindow(QMainWindow):
     def _on_reset_zoom_clicked(self) -> None:
         self.track_map.clear_section(emit_signal=False)
         self.plot_workspace.reset_zoom()
+
+    def _on_plot_zoom_range_changed(self, x0: float, x1: float) -> None:
+        if self.session is None:
+            return
+        if self.x_mode == "distance":
+            d0, d1 = x0, x1
+        else:
+            ref_num = self.lap_channel_dock.get_reference_lap()
+            ref_lap = self.session.get_lap(ref_num) if ref_num is not None else self.session.get_best_lap()
+            if ref_lap is None:
+                return
+            d_base = float(self.session.distance_at_time(ref_lap.start_time))
+            d0 = float(self.session.distance_at_time(min(ref_lap.end_time, ref_lap.start_time + x0))) - d_base
+            d1 = float(self.session.distance_at_time(min(ref_lap.end_time, ref_lap.start_time + x1))) - d_base
+        self.track_map.preview_section_on_map_only(d0, d1)
+        unit = "m" if self.x_mode == "distance" else "s"
+        self.statusBar().showMessage(
+            f"Zoom grafico: {x0:.1f} – {x1:.1f} {unit} (Doppio click SX = Zoom avanti • Doppio click DX = Reset)"
+        )
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)

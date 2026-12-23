@@ -444,6 +444,17 @@ class TrackMapWidget(QWidget):
         idx = int(np.argmin(np.abs(self._base_d_rel - d_rel_m)))
         self.point_selected.emit(float(self._base_d_rel[idx]), float(self._base_t_rel[idx]))
 
+    def preview_section_on_map_only(self, d_start_m: float, d_end_m: float) -> None:
+        """Highlight an arc [d_start_m, d_end_m] on the Track Map without re-emitting chart zoom signals."""
+        if self._base_d_rel.size == 0:
+            return
+        i0 = int(np.argmin(np.abs(self._base_d_rel - min(d_start_m, d_end_m))))
+        i1 = int(np.argmin(np.abs(self._base_d_rel - max(d_start_m, d_end_m))))
+        if i1 <= i0:
+            return
+        self._active_section_indices = (i0, i1)
+        self._render_section_arc(i0, i1)
+
     def select_section_by_distance(
         self,
         d_start_m: float,
