@@ -141,12 +141,15 @@ def detect_and_populate_laps(
     if not beacons:
         beacons = _detect_gps_gate_beacons(session, min_lap_time_s=min_lap_time_s)
 
-    # Build boundary timestamps
+    # Build boundary timestamps (allowing beacons close to session start/end in single-lap exports)
     boundaries = [t_start_all]
-    for b in beacons:
-        if b - boundaries[-1] >= 3.0 and (t_end_all - b) >= 3.0:
+    for b in sorted(beacons):
+        if b <= t_start_all + 1e-4 or b >= t_end_all - 1e-4:
+            continue
+        if len(boundaries) == 1 or (b - boundaries[-1]) >= 3.0:
             boundaries.append(b)
-    boundaries.append(t_end_all)
+    if t_end_all - boundaries[-1] > 1e-4:
+        boundaries.append(t_end_all)
 
     speed_ch = session.find_channel_by_canonical("speed")
     laps: list[Lap] = []
@@ -173,12 +176,16 @@ def detect_and_populate_laps(
             )
         )
 
-    # Mark short incomplete out-laps / in-laps as invalid so Best Lap chooses a full flying lap
-    if len(laps) >= 3:
-        median_dist = float(np.median([l.distance_m for l in laps]))
-        if median_dist > 100.0:
+    # Mark short incomplete out-laps / in-laps / lead-out stubs as invalid so Best Lap selects a full flying lap
+    if len(laps) >= 2:
+        ref_dist = (
+            float(np.median([l.distance_m for l in laps]))
+            if len(laps) >= 3
+            else float(max(l.distance_m for l in laps))
+        )
+        if ref_dist > 100.0:
             for i, lap in enumerate(laps):
-                if lap.distance_m < 0.78 * median_dist or lap.distance_m > 1.25 * median_dist:
+                if lap.distance_m < 0.75 * ref_dist or lap.distance_m > 1.30 * ref_dist:
                     lap.is_valid = False
                     if i == 0:
                         lap.label = "Out Lap"

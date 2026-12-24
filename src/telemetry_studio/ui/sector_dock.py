@@ -254,6 +254,12 @@ class SectorAnalysisDock(QWidget):
 
             splits = analysis.lap_sector_times.get(lap.number, [])
             for s_idx, stime in enumerate(splits):
+                if stime < 0.0:
+                    s_item = QTableWidgetItem("—")
+                    s_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    s_item.setForeground(QBrush(QColor("#484f58")))
+                    self.table.setItem(r_offset, 3 + s_idx, s_item)
+                    continue
                 is_record = (
                     lap.is_valid
                     and s_idx < len(analysis.best_sector_times)

@@ -393,7 +393,7 @@ def export_sample_motec_ld(session: TelemetrySession, ld_path: Path) -> None:
         freq_hz = max(1, int(round(ch.sample_rate_hz or 100.0)))
 
         m = bytearray(ch_meta_size)
-        # <IIIIHHHHhhhh32s8s12s... standard MoTeC channel descriptor
+        # <IIIIHHHHhhhh standard MoTeC M1/i2 channel descriptor (unk_counter at offset 16, unit at 64..76)
         struct.pack_into(
             "<IIIIHHHHhhhh",
             m,
@@ -402,6 +402,7 @@ def export_sample_motec_ld(session: TelemetrySession, ld_path: Path) -> None:
             next_ptr,
             cur_data_ptr,
             n_count,
+            idx + 1,  # unk_counter
             0x0007,   # dtype 7 = float32 (4 bytes)
             4,        # datasize = 4 bytes
             freq_hz,
@@ -409,11 +410,10 @@ def export_sample_motec_ld(session: TelemetrySession, ld_path: Path) -> None:
             1,        # mul
             1,        # scale
             0,        # dec_places
-            0,        # pad
         )
         _put_str(m, 32, 32, ch.name)
-        _put_str(m, 64, 8, ch.name[:7])
-        _put_str(m, 72, 12, ch.unit[:11])
+        _put_str(m, 64, 12, ch.unit[:11])
+        _put_str(m, 76, 8, ch.name[:7])
 
         meta_blocks.extend(m)
         raw_bytes = arr_f32.tobytes()

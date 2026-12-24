@@ -180,6 +180,8 @@ class LapChannelDock(QWidget):
 
             if best is not None and lap.number == best_num:
                 delta_str = "★ BEST"
+            elif not lap.is_valid:
+                delta_str = "Out/In"
             elif best is not None:
                 diff = lap.lap_time - best.lap_time
                 delta_str = f"{diff:+.3f}s"

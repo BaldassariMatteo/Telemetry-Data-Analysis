@@ -33,13 +33,19 @@ CANONICAL_RULES: list[tuple[str, str, list[str]]] = [
 ]
 
 
+_AUXILIARY_ECU_RE = re.compile(
+    r"\b(limit|target|aim|warning|diagnostic|error|fault|cut|trim|compensation|lamp|switch|enable|mode|cruise|launch|ratio|closest|ticks)\b"
+)
+
+
 def infer_channel_taxonomy(name: str, unit: str = "") -> tuple[str | None, str]:
     """Infer (canonical_id, category) from raw sensor channel name and unit."""
     cleaned = name.strip().lower()
+    is_aux = bool(_AUXILIARY_ECU_RE.search(cleaned))
     for canonical_id, category, patterns in CANONICAL_RULES:
         for pat in patterns:
             if re.search(pat, cleaned):
-                return canonical_id, category
+                return (None if is_aux else canonical_id), category
 
     u = unit.strip().lower()
     if u in ("km/h", "kph", "mph", "knots"):
@@ -151,10 +157,15 @@ class TelemetrySession:
         self.channels[channel.name] = channel
 
     def find_channel_by_canonical(self, canonical_id: str) -> Channel | None:
-        for ch in self.channels.values():
-            if ch.canonical_id == canonical_id:
-                return ch
-        return None
+        matches = [ch for ch in self.channels.values() if ch.canonical_id == canonical_id]
+        if not matches:
+            return None
+        if len(matches) == 1:
+            return matches[0]
+        # Prefer channels with dynamic signal variation and shorter/primary names
+        non_const = [ch for ch in matches if ch.values.size > 1 and float(np.ptp(ch.values)) > 1e-6]
+        pool = non_const if non_const else matches
+        return min(pool, key=lambda c: (len(c.name), -c.sample_rate_hz))
 
     @property
     def duration_s(self) -> float:

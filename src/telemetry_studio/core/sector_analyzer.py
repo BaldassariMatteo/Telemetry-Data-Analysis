@@ -249,8 +249,17 @@ def compute_sector_analysis(
 
     for lap in session.laps:
         if lap.distance_m <= 1.0 or session.cumulative_distance_time.size < 2:
-            # Uniform time fallback if no distance channel
             splits = [lap.lap_time * (frac_bounds[k + 1] - frac_bounds[k]) for k in range(len(sectors))]
+        elif not lap.is_valid and lap.distance_m < 0.75 * ref_dist:
+            # Partial out/in lap: measure only sectors actually traversed in absolute meters
+            splits = []
+            for s in sectors:
+                if lap.distance_m >= s.end_dist_m:
+                    t0_s = float(session.time_at_lap_distance(lap, s.start_dist_m))
+                    t1_s = float(session.time_at_lap_distance(lap, s.end_dist_m))
+                    splits.append(max(0.0, t1_s - t0_s))
+                else:
+                    splits.append(-1.0)
         else:
             d_targets = np.asarray(frac_bounds, dtype=np.float64) * lap.distance_m
             t_bounds = session.time_at_lap_distance(lap, d_targets)

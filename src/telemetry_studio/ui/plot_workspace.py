@@ -181,11 +181,13 @@ class TelemetryPlotWorkspace(QWidget):
     def _style_plot(p: pg.PlotItem, title: str, unit: str, legend_html: str) -> None:
         p.showGrid(x=True, y=True, alpha=0.22)
         p.setMenuEnabled(False)
-        p.getAxis("left").setWidth(62)
-        y_lbl = f"{title} [{unit}]" if unit else title
-        p.setLabel("left", y_lbl, color="#c9d1d9")
+        p.getAxis("left").setWidth(64)
+        short_title = title if len(title) <= 16 else f"{title[:15]}…"
+        axis_lbl = f"{short_title} [{unit}]" if unit else short_title
+        full_lbl = f"{title} [{unit}]" if unit else title
+        p.setLabel("left", axis_lbl, color="#c9d1d9")
         p.setTitle(
-            f"<span style='color:#c9d1d9; font-size:9.5pt; font-weight:600;'>{y_lbl}</span>"
+            f"<span style='color:#c9d1d9; font-size:9.5pt; font-weight:600;'>{full_lbl}</span>"
             f" &nbsp;&nbsp; {legend_html}",
             justify="left",
         )
