@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from scipy.ndimage import gaussian_filter1d
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -80,7 +81,14 @@ class TrackMapWidget(QWidget):
         lbl = QLabel("Colore:")
         lbl.setStyleSheet("color: #8b949e; font-weight: 600;")
         self.color_mode_combo = QComboBox()
-        self.color_mode_combo.addItems(["Velocità (Speed)", "Gas / Freno", "G Laterale"])
+        self.color_mode_combo.addItems(
+            [
+                "Velocità (Speed)",
+                "Gas / Freno",
+                "G Laterale",
+                "Confronto Giri (Chi Guadagna)",
+            ]
+        )
         self.color_mode_combo.currentIndexChanged.connect(self._redraw_map)
 
         self.zoom_section_cb = QCheckBox("Zoom Tratto")
@@ -207,12 +215,13 @@ class TrackMapWidget(QWidget):
         # Dark track asphalt border underneath
         self.plot_widget.plot(x_m, y_m, pen=pg.mkPen("#21262d", width=7.5))
 
-        # Compute scalar metric for track coloring
+        # Render track segments according to selected color mode
         mode = self.color_mode_combo.currentIndex()
-        scalar = self._compute_color_scalar(t_g, mode)
-
         n_seg = x_m.size - 1
-        if n_seg > 1:
+        if mode == 3:
+            self._draw_lap_dominance_segments(x_m, y_m)
+        elif n_seg > 1:
+            scalar = self._compute_color_scalar(t_g, mode)
             s_seg = 0.5 * (scalar[:-1] + scalar[1:])
             s_min, s_max = float(np.min(s_seg)), float(np.max(s_seg))
             span = max(1e-6, s_max - s_min)
@@ -231,6 +240,10 @@ class TrackMapWidget(QWidget):
                 conn = np.zeros(seg_indices.size * 2, dtype=np.int32)
                 conn[0::2] = 1
                 self.plot_widget.plot(xs, ys, connect=conn, pen=pg.mkPen(hex_col, width=4.0))
+            if self._active_section_indices is None and not self._edit_splits_mode:
+                self.section_info_label.setText(
+                    "Clicca sulla pista = sposta cursore • Trascina lungo la pista = seleziona sezione"
+                )
 
         # Draw sector boundary tick gates & sector labels around the circuit
         self._draw_sector_overlays(x_m, y_m)
@@ -357,6 +370,74 @@ class TrackMapWidget(QWidget):
                 np.asarray(gate_ys),
                 connect=conn,
                 pen=pg.mkPen(gate_col, width=gate_w),
+            )
+
+    def _draw_lap_dominance_segments(self, x_m: np.ndarray, y_m: np.ndarray) -> None:
+        """Color each track segment by whichever selected lap gains time (minimum segment dt) there."""
+        if self._session is None or x_m.size < 3:
+            return
+
+        d_grid = self._base_d_rel
+        n_seg = x_m.size - 1
+        candidates = []
+        for ln in self._selected_laps:
+            lap_obj = self._session.get_lap(ln)
+            if lap_obj is not None and lap_obj.distance_m > 20.0:
+                candidates.append(lap_obj)
+
+        if len(candidates) <= 1:
+            col_hex = (
+                self._lap_colors.get(candidates[0].number, "#00E5FF") if candidates else "#00E5FF"
+            )
+            self.plot_widget.plot(x_m, y_m, pen=pg.mkPen(col_hex, width=4.5))
+            if self._active_section_indices is None and not self._edit_splits_mode:
+                self.section_info_label.setText(
+                    "Confronto Giri: spunta <b>almeno 2 giri</b> a sinistra per vedere dove guadagna ciascun giro."
+                )
+            return
+
+        d_mid = 0.5 * (d_grid[:-1] + d_grid[1:])
+        max_ref_d = max(float(d_grid[-1]), 1.0)
+        dt_rows: list[np.ndarray] = []
+
+        for lap_obj in candidates:
+            t_abs = self._session.time_at_lap_distance(lap_obj, d_grid)
+            dt_seg = np.diff(t_abs)
+            dt_smooth = gaussian_filter1d(dt_seg, sigma=7.0, mode="nearest")
+            # Exclude uncovered track portions for partial Out/In laps
+            if not lap_obj.is_valid and lap_obj.distance_m < 0.85 * max_ref_d:
+                dt_smooth = np.where(d_mid <= lap_obj.distance_m, dt_smooth, np.inf)
+            dt_rows.append(dt_smooth)
+
+        dt_mat = np.vstack(dt_rows)
+        winner_idx = np.argmin(dt_mat, axis=0)
+
+        seg_lengths = np.maximum(np.diff(d_grid), 0.0)
+        total_len = max(float(np.sum(seg_lengths)), 1.0)
+        summary_badges: list[str] = []
+
+        for k, lap_obj in enumerate(candidates):
+            col_hex = self._lap_colors.get(lap_obj.number, "#00E5FF")
+            seg_indices = np.where(winner_idx == k)[0]
+            pct = 100.0 * float(np.sum(seg_lengths[seg_indices])) / total_len if seg_indices.size > 0 else 0.0
+            summary_badges.append(
+                f"<span style='color:{col_hex}; font-weight:700;'>● L{lap_obj.number}: {pct:.1f}%</span>"
+            )
+            if seg_indices.size == 0:
+                continue
+            xs = np.empty(seg_indices.size * 2, dtype=np.float64)
+            ys = np.empty(seg_indices.size * 2, dtype=np.float64)
+            xs[0::2] = x_m[seg_indices]
+            xs[1::2] = x_m[seg_indices + 1]
+            ys[0::2] = y_m[seg_indices]
+            ys[1::2] = y_m[seg_indices + 1]
+            conn = np.zeros(seg_indices.size * 2, dtype=np.int32)
+            conn[0::2] = 1
+            self.plot_widget.plot(xs, ys, connect=conn, pen=pg.mkPen(col_hex, width=4.8))
+
+        if self._active_section_indices is None and not self._edit_splits_mode:
+            self.section_info_label.setText(
+                "<b>Dominanza Pista (dove guadagna):</b> &nbsp;" + " &nbsp;|&nbsp; ".join(summary_badges)
             )
 
     def _compute_color_scalar(self, t_g: np.ndarray, mode: int) -> np.ndarray:

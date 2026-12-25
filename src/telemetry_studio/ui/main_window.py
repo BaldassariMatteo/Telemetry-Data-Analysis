@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import polars as pl
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent
@@ -11,9 +12,11 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 
@@ -36,6 +39,7 @@ from telemetry_studio.ui.lap_channel_dock import LapChannelDock
 from telemetry_studio.ui.math_dialog import MathChannelDialog
 from telemetry_studio.ui.plot_workspace import TelemetryPlotWorkspace
 from telemetry_studio.ui.sector_dock import SectorAnalysisDock
+from telemetry_studio.ui.stats_window import ChannelStatsWindow
 from telemetry_studio.ui.track_map_widget import TrackMapWidget
 
 
@@ -52,6 +56,7 @@ class MainWindow(QMainWindow):
         self.session: TelemetrySession | None = None
         self.x_mode: str = "distance"
         self._initial_layout_applied = False
+        self.stats_window: ChannelStatsWindow | None = None
 
         # Keep left and right docks full-height while bottom sector dock sits beneath central charts
         self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
@@ -175,9 +180,32 @@ class MainWindow(QMainWindow):
         math_btn.clicked.connect(self.open_math_dialog)
         toolbar.addWidget(math_btn)
 
+        stats_btn = QPushButton("📊 Dati Principali")
+        stats_btn.setToolTip(
+            "Apre la finestra separata con Minimo, Media e Massimo dei dati principali (Temperature, Pressioni, RPM, Velocità)"
+        )
+        stats_btn.clicked.connect(self.open_stats_window)
+        toolbar.addWidget(stats_btn)
+
         zoom_btn = QPushButton("🔍 Reset Zoom")
         zoom_btn.clicked.connect(self._on_reset_zoom_clicked)
         toolbar.addWidget(zoom_btn)
+
+        png_menu = QMenu(self)
+        act_png_all = png_menu.addAction("🖼 Intero Workspace (Tutti i pannelli)...")
+        act_png_all.triggered.connect(lambda: self.export_png("workspace"))
+        act_png_charts = png_menu.addAction("📈 Solo Grafici Telemetrici...")
+        act_png_charts.triggered.connect(lambda: self.export_png("charts"))
+        act_png_map = png_menu.addAction("🗺 Solo Mappa Circuito...")
+        act_png_map.triggered.connect(lambda: self.export_png("map"))
+
+        png_btn = QToolButton(self)
+        png_btn.setText("📷 Esporta PNG")
+        png_btn.setToolTip("Salva un'immagine PNG ad alta risoluzione del Workspace, dei Grafici o della Mappa (Ctrl+E)")
+        png_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        png_btn.setMenu(png_menu)
+        png_btn.clicked.connect(lambda: self.export_png("workspace"))
+        toolbar.addWidget(png_btn)
 
         # Menu Bar (File & Visualizza)
         file_menu = self.menuBar().addMenu("&File")
@@ -195,12 +223,30 @@ class MainWindow(QMainWindow):
         file_menu.addAction(act_samples)
 
         file_menu.addSeparator()
+        export_submenu = file_menu.addMenu("Esporta Immagine PNG")
+        act_menu_png_all = QAction("Intero Workspace (PNG)...", self)
+        act_menu_png_all.setShortcut("Ctrl+E")
+        act_menu_png_all.triggered.connect(lambda: self.export_png("workspace"))
+        export_submenu.addAction(act_menu_png_all)
+        act_menu_png_charts = QAction("Solo Grafici Telemetrici (PNG)...", self)
+        act_menu_png_charts.triggered.connect(lambda: self.export_png("charts"))
+        export_submenu.addAction(act_menu_png_charts)
+        act_menu_png_map = QAction("Solo Mappa Circuito (PNG)...", self)
+        act_menu_png_map.triggered.connect(lambda: self.export_png("map"))
+        export_submenu.addAction(act_menu_png_map)
+
+        file_menu.addSeparator()
         act_quit = QAction("Esci", self)
         act_quit.setShortcut("Ctrl+Q")
         act_quit.triggered.connect(self.close)
         file_menu.addAction(act_quit)
 
         view_menu = self.menuBar().addMenu("&Visualizza")
+        act_stats = QAction("Finestra Dati Principali (Min / Media / Max)...", self)
+        act_stats.setShortcut("Ctrl+I")
+        act_stats.triggered.connect(self.open_stats_window)
+        view_menu.addAction(act_stats)
+        view_menu.addSeparator()
         view_menu.addAction(self.left_dock.toggleViewAction())
         view_menu.addAction(self.map_dock.toggleViewAction())
         view_menu.addAction(self.gg_dock.toggleViewAction())
@@ -290,6 +336,26 @@ class MainWindow(QMainWindow):
             lap_colors=colors,
         )
         self._refresh_sector_analysis()
+        if self.stats_window is not None:
+            self.stats_window.set_session_context(self.session, laps)
+
+    def open_stats_window(self) -> None:
+        """Open or bring to front the independent Channel Statistics (Min / Mean / Max) window."""
+        if self.stats_window is None:
+            self.stats_window = ChannelStatsWindow(self)
+            self.stats_window.jump_to_peak_requested.connect(self._on_jump_to_stat_peak)
+        laps = self.lap_channel_dock.get_selected_laps()
+        self.stats_window.set_session_context(self.session, laps)
+        self.stats_window.show()
+        self.stats_window.raise_()
+        self.stats_window.activateWindow()
+
+    def _on_jump_to_stat_peak(self, lap_num: int, dist_m: float) -> None:
+        if self.session is None:
+            return
+        self.track_map.select_point_at_distance(dist_m)
+        lap_tag = f"Giro {lap_num} @ " if lap_num > 0 else ""
+        self.statusBar().showMessage(f"Cursore posizionato sul picco massimo: {lap_tag}{dist_m:.1f} m")
 
     def _refresh_sector_analysis(self) -> None:
         if self.session is None:
@@ -367,6 +433,48 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Canale matematico '{new_ch.name}' [{new_ch.unit}] creato e aggiunto ai grafici."
             )
+
+    def export_png(self, target: str = "workspace", file_path: Path | None = None) -> Path | None:
+        """Export Workspace, Telemetry Charts, or Track Map as a crisp PNG image."""
+        target_map: dict[str, tuple[QWidget, str]] = {
+            "workspace": (self, "Workspace"),
+            "charts": (self.plot_workspace, "Grafici"),
+            "map": (self.track_map, "Mappa"),
+        }
+        widget, suffix_label = target_map.get(target, (self, "Workspace"))
+
+        if file_path is None:
+            proj_root = Path(__file__).resolve().parents[3]
+            venue_raw = self.session.metadata.venue if self.session is not None else "Session"
+            venue_slug = re.sub(r"[^0-9a-zA-Z_-]+", "_", venue_raw).strip("_") or "Session"
+            default_name = f"TelemetryStudio_{venue_slug}_{suffix_label}.png"
+            chosen_str, _ = QFileDialog.getSaveFileName(
+                self,
+                f"Esporta {suffix_label} in PNG",
+                str(proj_root / default_name),
+                "Immagine PNG (*.png)",
+            )
+            if not chosen_str:
+                return None
+            out_path = Path(chosen_str)
+            if out_path.suffix.lower() != ".png":
+                out_path = out_path.with_suffix(".png")
+        else:
+            out_path = Path(file_path)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        pixmap = widget.grab()
+        if not pixmap.save(str(out_path), "PNG"):
+            if file_path is None:
+                QMessageBox.critical(
+                    self,
+                    "Errore Esportazione PNG",
+                    f"Impossibile salvare l'immagine PNG in:\n{out_path}",
+                )
+            return None
+
+        self.statusBar().showMessage(f"Immagine PNG salvata con successo: {out_path}")
+        return out_path
 
     def export_sample_files(self) -> None:
         session = self.session if self.session is not None else generate_demo_session()

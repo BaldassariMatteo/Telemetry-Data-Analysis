@@ -18,6 +18,7 @@ from telemetry_studio.core.sector_analyzer import (
     compute_sector_analysis,
     detect_corners_and_straights,
 )
+from telemetry_studio.core.stats_analyzer import compute_channel_statistics
 from telemetry_studio.importers.registry import create_default_registry
 from telemetry_studio.ui.main_window import MainWindow
 
@@ -215,6 +216,36 @@ def test_main_window_ui_workflow(qtbot, tmp_path: Path) -> None:
     z_range2 = win.plot_workspace.zoom_at_x(2400.0, factor=0.30)
     assert z_range2 is not None
     assert (z_range2[1] - z_range2[0]) < 0.40 * span1
+
+    # 5. Verify multi-lap Track Dominance map coloring ("Confronto Giri (Chi Guadagna)")
+    win._on_reset_zoom_clicked()
+    win.track_map.color_mode_combo.setCurrentIndex(3)
+    assert "Dominanza Pista" in win.track_map.section_info_label.text()
+
+    # 6. Verify PNG export for workspace, charts, and track map
+    for target in ("workspace", "charts", "map"):
+        png_out = tmp_path / f"export_{target}.png"
+        saved = win.export_png(target=target, file_path=png_out)
+        assert saved == png_out
+        assert png_out.is_file() and png_out.stat().st_size > 1000
+
+    # 7. Verify separate Channel Statistics Window (Min / Mean / Max)
+    stats_all = compute_channel_statistics(win.session, only_essential=True)
+    by_name = {r.name: r for r in stats_all}
+    assert "Oil_Temp" in by_name and "Water_Temp" in by_name and "Speed" in by_name
+    oil = by_name["Oil_Temp"]
+    assert oil.min_val < oil.mean_val < oil.max_val
+
+    win.open_stats_window()
+    assert win.stats_window is not None
+    assert win.stats_window.isVisible()
+    assert win.stats_window.tree.topLevelItemCount() >= 3
+
+    csv_rep = win.stats_window.export_csv_report(tmp_path / "stats.csv")
+    png_rep = win.stats_window.export_window_png(tmp_path / "stats.png")
+    assert csv_rep is not None and csv_rep.is_file()
+    assert png_rep is not None and png_rep.is_file()
+    win.stats_window.close()
 
 
 def test_automatic_and_custom_sectors_and_theoretical_best(demo_session, qtbot) -> None:
